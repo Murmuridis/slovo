@@ -24,6 +24,8 @@ const nameMarks = <NameMark>[
   NameMark('pregnant', 'непраздная (ждёт ребёнка)', 'непраздная (ждёт ребёнка)',
       'непраздной', 'непраздной',
       health: true),
+  NameMark('student', 'учащийся', 'учащаяся', 'учащегося', 'учащейся',
+      health: true),
   NameMark('lost', 'заблудший', 'заблудшая', 'заблудшего', 'заблудшей',
       health: true),
   NameMark('soldier', 'воин', 'воин', 'воина', 'воина',
@@ -142,4 +144,149 @@ String capitalize(String s) {
   final t = s.trim();
   if (t.isEmpty) return t;
   return t[0].toUpperCase() + t.substring(1);
+}
+
+/// Обратно из родительного падежа: «Михаила» → Михаил, «Марии» → Мария.
+({String name, bool female}) fromGenitive(String g) {
+  final n = g.trim();
+  final low = n.toLowerCase();
+  const ex = {
+    'любови': ('Любовь', true),
+    'павла': ('Павел', false),
+    'петра': ('Петр', false),
+    'льва': ('Лев', false),
+  };
+  final e = ex[low];
+  if (e != null) return (name: e.$1, female: e.$2);
+  String cut(int k, String add) => n.substring(0, n.length - k) + add;
+  if (low.length < 3) return (name: n, female: guessFemale(n));
+  if (low.endsWith('ии')) {
+    final r = cut(1, 'я');
+    return (name: r, female: guessFemale(r));
+  }
+  if (low.endsWith('ьи')) return (name: cut(1, 'я'), female: true);
+  if (low.endsWith('ы')) {
+    final r = cut(1, 'а');
+    return (name: r, female: guessFemale(r));
+  }
+  if (low.endsWith('и') &&
+      'гкхжчшщ'.contains(low[low.length - 2])) {
+    final r = cut(1, 'а');
+    return (name: r, female: guessFemale(r));
+  }
+  if (low.endsWith('ия') || low.endsWith('ея') || low.endsWith('ая') ||
+      low.endsWith('оя') || low.endsWith('уя')) {
+    return (name: cut(1, 'й'), female: false);
+  }
+  if (low.endsWith('я')) return (name: cut(1, 'ь'), female: false);
+  if (low.endsWith('а')) return (name: cut(1, ''), female: false);
+  return (name: n, female: guessFemale(n));
+}
+
+/// Разобранная из текста записка.
+class ParsedNote {
+  final List<PersonDraft> health = [];
+  final List<PersonDraft> repose = [];
+  bool get isEmpty => health.isEmpty && repose.isEmpty;
+}
+
+class PersonDraft {
+  final String name;
+  final bool female;
+  final String mark;
+  final String form; // '' — приложение напишет так же, как в тексте
+  const PersonDraft(this.name, this.female, this.mark, this.form);
+}
+
+const _abbr = {
+  'млад': 'infant', 'мл': 'infant', 'отр': 'youth', 'бол': 'sick',
+  'болящ': 'sick', 'пут': 'travel', 'путеш': 'travel', 'нпр': 'newly',
+  'новопр': 'newly', 'новопрест': 'newly', 'уч': 'student', 'заблуд': 'lost',
+  'непразд': 'pregnant', 'иер': 'priest', 'прот': 'archpriest',
+  'протоиер': 'archpriest', 'диак': 'deacon', 'мон': 'monk', 'уб': 'killed',
+};
+
+/// Разобрать текст записки: «О здравии … О упокоении …», имена в
+/// родительном падеже через запятую или столбиком, с пометками.
+/// Имена до первого заголовка идут в [defaultKind].
+ParsedNote parseNoteText(String text, {String defaultKind = 'health'}) {
+  final out = ParsedNote();
+  final heading = RegExp(
+      r'^\s*(?:о|об|за)\s+(здрави[еия]|упокое?ни[еия]|упокой)\s*[:\-–—.]?\s*',
+      caseSensitive: false);
+  final sections = <(String, String)>[];
+  var kind = defaultKind;
+  final buf = StringBuffer();
+  void flush() {
+    if (buf.toString().trim().isNotEmpty) sections.add((kind, buf.toString()));
+    buf.clear();
+  }
+
+  for (final line in text.replaceAll('\r', '').split('\n')) {
+    final m = heading.firstMatch(line);
+    if (m != null) {
+      flush();
+      kind = m.group(1)!.toLowerCase().startsWith('здрав') ? 'health' : 'repose';
+      buf.writeln(line.substring(m.end));
+    } else {
+      buf.writeln(line);
+    }
+  }
+  flush();
+
+  for (final (k, body) in sections) {
+    // Сокращения с точкой: «млад. Иоанна» → «младенца Иоанна».
+    var t = body.replaceAllMapped(
+        RegExp(r'(?<![а-яё])([а-яё]{1,9})\.\s*(?=[А-ЯЁ])'), (m) {
+      final key = _abbr[m.group(1)!.toLowerCase()];
+      return key == null ? '${m.group(0)}' : '{$key} ';
+    });
+    t = t.replaceAll(RegExp(r'р\.\s*[бБ]\.?|рабы?\s+Божи[ейяи]', caseSensitive: false), '');
+    final names = <PersonDraft>[];
+    for (var part in t.split(RegExp(r'[,;.\n•·]+'))) {
+      part = part.replaceAll(RegExp(r'[«»"()\d]'), ' ').trim();
+      if (part.isEmpty) continue;
+      var mark = '';
+      final mk = RegExp(r'^\{(\w+)\}\s*').firstMatch(part);
+      if (mk != null) {
+        mark = mk.group(1)!;
+        part = part.substring(mk.end).trim();
+      }
+      final words = part.split(RegExp(r'\s+'));
+      // Пометка словом: «монаха Гавриила», «болящей Марии».
+      if (words.length > 1 && mark.isEmpty) {
+        final w = words.first.toLowerCase();
+        for (final nm in nameMarks) {
+          if (nm.key.isNotEmpty && (nm.genM == w || nm.genF == w)) {
+            mark = nm.key;
+            words.removeAt(0);
+            break;
+          }
+        }
+      }
+      final g = words.join(' ');
+      if (g.isEmpty || !RegExp(r'^[А-ЯЁа-яё][А-ЯЁа-яё\- ]*$').hasMatch(g)) {
+        continue;
+      }
+      final r = fromGenitive(capitalize(g));
+      var female = r.female;
+      if (mark == 'pregnant') female = true;
+      final draft = PersonDraft(r.name, female, mark, '');
+      // Если приложение склонило бы иначе — сохранить написание из текста.
+      final auto = genitive(r.name, female);
+      names.add(auto.toLowerCase() == g.toLowerCase()
+          ? draft
+          : PersonDraft(r.name, female, mark,
+              '${markFor(mark).gen(female)} ${capitalize(g)}'.trim()));
+    }
+    // Тот же список дважды подряд (столбиком и через запятую) — оставить один.
+    final h = names.length ~/ 2;
+    final doubled = names.length.isEven &&
+        h > 0 &&
+        List.generate(h, (i) => names[i].name == names[i + h].name)
+            .every((x) => x);
+    final list = doubled ? names.sublist(0, h) : names;
+    (k == 'repose' ? out.repose : out.health).addAll(list);
+  }
+  return out;
 }

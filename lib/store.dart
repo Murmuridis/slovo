@@ -327,6 +327,39 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> _seedTreby() async {
+    await _seedTreby1();
+    if ((int.tryParse(setting('temples_v')) ?? 1) >= 2) return;
+    // Вторая партия монастырей: добавить те, чьих адресов ещё нет.
+    final have = {
+      for (final r in await _db.query('temples', columns: ['url']))
+        _urlKey(r['url'] as String),
+    };
+    await _db.update('temples', {'url': 'https://visotskymonastir.ru/treby/'},
+        where: 'url = ?', whereArgs: ['http://visotskymonastir.ru/rites3.php']);
+    final mx = await _db.rawQuery('SELECT MAX(sort) AS m FROM temples');
+    var i = ((mx.first['m'] as int?) ?? -1) + 1;
+    final batch = _db.batch();
+    for (final (name, place, url, note) in templeSeed2) {
+      if (have.contains(_urlKey(url))) continue;
+      batch.insert('temples', {
+        'name': name,
+        'place': place,
+        'url': url,
+        'note': note,
+        'builtin': 1,
+        'sort': i++,
+      });
+    }
+    await batch.commit(noResult: true);
+    await setSetting('temples_v', '2');
+  }
+
+  static String _urlKey(String u) => u
+      .toLowerCase()
+      .replaceFirst(RegExp(r'^https?://(www\.)?'), '')
+      .replaceFirst(RegExp(r'/+$'), '');
+
+  Future<void> _seedTreby1() async {
     if (setting('treby_seed') == '1') return;
     final batch = _db.batch();
     var i = 0;
@@ -459,6 +492,40 @@ class Store extends ChangeNotifier {
       await _db.update('names', data, where: 'id = ?', whereArgs: [n.id]);
     }
     notifyListeners();
+  }
+
+  /// Добавить разобранные из текста имена. Если [listId] не задан —
+  /// в первую записку нужного вида (или в новую).
+  Future<int> importNames(ParsedNote note, {int? listId}) async {
+    var added = 0;
+    Future<void> put(String kind, List<PersonDraft> items) async {
+      if (items.isEmpty) return;
+      var id = listId;
+      if (id == null) {
+        final rows = await _db.query('name_lists',
+            columns: ['id'],
+            where: 'kind = ?',
+            whereArgs: [kind],
+            orderBy: 'sort, id',
+            limit: 1);
+        id = rows.isNotEmpty
+            ? rows.first['id'] as int
+            : await saveNameList(
+                kind: kind,
+                title: kind == 'repose' ? 'Об упокоении' : 'О здравии');
+      }
+      for (final d in items) {
+        await saveName(
+            id,
+            PersonName(
+                name: d.name, female: d.female, mark: d.mark, form: d.form));
+        added++;
+      }
+    }
+
+    await put('health', note.health);
+    await put('repose', note.repose);
+    return added;
   }
 
   Future<void> deleteName(int id) async {

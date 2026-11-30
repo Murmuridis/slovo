@@ -97,6 +97,14 @@ class _ListsTabState extends State<_ListsTab> {
             'поставит само.',
             style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
           ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => importNotesDialog(context),
+              icon: const Icon(Icons.content_paste),
+              label: const Text('Вставить имена из текста'),
+            ),
+          ),
           header('О здравии'),
           for (final l in health) _ListCard(list: l),
           if (health.isEmpty) _emptyLine(context),
@@ -339,6 +347,8 @@ class _NameListScreenState extends State<NameListScreen> {
                   await _copy();
                 case 'row':
                   await _copy(column: false);
+                case 'paste':
+                  await importNotesDialog(context, list: l);
                 case 'edit':
                   final r = await _editListDialog(context, list: l);
                   if (r != null) {
@@ -361,6 +371,8 @@ class _NameListScreenState extends State<NameListScreen> {
                 PopupMenuItem(
                     value: 'row', child: Text('Скопировать через запятую')),
               ],
+              const PopupMenuItem(
+                  value: 'paste', child: Text('Вставить имена из текста')),
               const PopupMenuItem(value: 'edit', child: Text('Переименовать')),
               const PopupMenuItem(value: 'delete', child: Text('Удалить')),
             ],
@@ -1011,4 +1023,142 @@ Future<void> _editTemple(BuildContext context, {Temple? temple}) {
       ],
     ),
   );
+}
+
+
+// ---------------- Вставить имена из текста ----------------
+
+/// Вставить записку из текста (например, из Word или сообщения).
+/// Без [list] имена раскладываются по запискам «О здравии» / «Об упокоении»
+/// по заголовкам в тексте; с [list] — все идут в эту записку.
+Future<void> importNotesDialog(BuildContext context, {NameList? list}) {
+  return showDialog(
+      context: context, builder: (_) => _ImportDialog(list: list));
+}
+
+class _ImportDialog extends StatefulWidget {
+  final NameList? list;
+  const _ImportDialog({this.list});
+
+  @override
+  State<_ImportDialog> createState() => _ImportDialogState();
+}
+
+class _ImportDialogState extends State<_ImportDialog> {
+  final _text = TextEditingController();
+  ParsedNote _parsed = ParsedNote();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _parse() => setState(() => _parsed = parseNoteText(_text.text,
+      defaultKind: widget.list?.kind ?? 'health'));
+
+  List<PersonDraft> get _all => [..._parsed.health, ..._parsed.repose];
+
+  String _show(PersonDraft d) => d.form.isNotEmpty
+      ? d.form
+      : PersonName(name: d.name, female: d.female, mark: d.mark).autoForm;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final single = widget.list != null;
+    Widget group(String title, List<PersonDraft> items) => items.isEmpty
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('$title — ${_plural(items.length)}',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700, color: scheme.primary)),
+                  const SizedBox(height: 2),
+                  Text(items.map(_show).join(', '),
+                      style: const TextStyle(fontFamily: quoteFont, fontSize: 16)),
+                ]),
+          );
+    return AlertDialog(
+      title: Text(single ? 'Вставить в «${widget.list!.title}»' : 'Вставить имена'),
+      content: SingleChildScrollView(
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                single
+                    ? 'Имена через запятую или столбиком, как в записке: '
+                        'Михаила, болящей Марии, младенца Иоанна.'
+                    : 'Скопируйте записки целиком. Имена после строки '
+                        '«О упокоении» попадут в записку об упокоении, '
+                        'остальные — о здравии.',
+                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _text,
+                minLines: 5,
+                maxLines: 10,
+                onChanged: (_) => _parse(),
+                decoration: InputDecoration(
+                  hintText: 'Михаила, болящей Марии…\n\nО упокоении\nИоанна, Анны…',
+                  suffixIcon: IconButton(
+                    tooltip: 'Вставить из буфера',
+                    icon: const Icon(Icons.content_paste),
+                    onPressed: () async {
+                      final d = await Clipboard.getData(Clipboard.kTextPlain);
+                      if (d?.text != null) {
+                        _text.text = d!.text!;
+                        _parse();
+                      }
+                    },
+                  ),
+                ),
+              ),
+              if (single)
+                group('Найдено', _all)
+              else ...[
+                group('О здравии', _parsed.health),
+                group('Об упокоении', _parsed.repose),
+              ],
+              if (_all.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text('Если какое-то имя разобралось неверно — '
+                      'его можно поправить после добавления.',
+                      style: TextStyle(
+                          fontSize: 12, color: scheme.onSurfaceVariant)),
+                ),
+            ]),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+        FilledButton(
+          onPressed: _all.isEmpty
+              ? null
+              : () async {
+                  final note = ParsedNote();
+                  if (single) {
+                    note.health.addAll(_all);
+                  } else {
+                    note.health.addAll(_parsed.health);
+                    note.repose.addAll(_parsed.repose);
+                  }
+                  final n = await Store.instance
+                      .importNames(note, listId: widget.list?.id);
+                  if (!context.mounted) return;
+                  Navigator.pop(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Добавлено: ${_plural(n)}')));
+                },
+          child: Text(_all.isEmpty ? 'Добавить' : 'Добавить ${_all.length}'),
+        ),
+      ],
+    );
+  }
 }
