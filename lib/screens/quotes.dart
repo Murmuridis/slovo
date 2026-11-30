@@ -21,6 +21,7 @@ class _QuotesScreenState extends State<QuotesScreen> {
   final _search = TextEditingController();
   List<Quote> _items = [];
   bool _loading = true;
+  late bool _fav = widget.favoritesOnly;
 
   @override
   void initState() {
@@ -39,7 +40,7 @@ class _QuotesScreenState extends State<QuotesScreen> {
   Future<void> _reload() async {
     final items = await Store.instance.search(
       text: _search.text,
-      favoritesOnly: widget.favoritesOnly,
+      favoritesOnly: _fav,
       sourceId: widget.sourceId,
     );
     if (mounted) {
@@ -77,19 +78,35 @@ class _QuotesScreenState extends State<QuotesScreen> {
       ),
       if (!_loading)
         Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Text(pluralQuotes(_items.length),
-              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          child: Row(children: [
+            Expanded(
+              child: Text(pluralQuotes(_items.length),
+                  style: TextStyle(
+                      fontSize: 12.5, color: scheme.onSurfaceVariant)),
+            ),
+            if (widget.sourceId == null)
+              FilterChip(
+                visualDensity: VisualDensity.compact,
+                avatar: Icon(_fav ? Icons.favorite : Icons.favorite_border,
+                    size: 18, color: scheme.primary),
+                showCheckmark: false,
+                label: const Text('Избранное'),
+                selected: _fav,
+                onSelected: (v) {
+                  setState(() => _fav = v);
+                  _reload();
+                },
+              ),
+          ]),
         ),
       Expanded(
         child: _loading
             ? const Center(child: CircularProgressIndicator())
             : _items.isEmpty
                 ? EmptyHint(
-                    icon: widget.favoritesOnly
-                        ? Icons.favorite_border
-                        : Icons.search_off,
-                    text: widget.favoritesOnly && _search.text.isEmpty
+                    icon: _fav ? Icons.favorite_border : Icons.search_off,
+                    text: _fav && _search.text.isEmpty
                         ? 'Здесь будут цитаты, отмеченные сердечком.'
                         : 'Ничего не найдено.',
                   )

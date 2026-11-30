@@ -7,6 +7,7 @@ import 'screens/prayers.dart';
 import 'screens/quotes.dart';
 import 'screens/settings.dart';
 import 'screens/sources.dart';
+import 'screens/treby.dart';
 import 'screens/today.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -67,7 +68,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     'Слово старца',
     'Все цитаты',
     'Молитвы',
-    'Избранное',
+    'Требы',
     'Источники',
   ];
 
@@ -99,7 +100,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       0 => const TodayScreen(),
       1 => const QuotesScreen(key: ValueKey('all')),
       2 => const PrayersScreen(),
-      3 => const QuotesScreen(key: ValueKey('fav'), favoritesOnly: true),
+      3 => const TrebyScreen(),
       _ => const SourcesScreen(),
     };
     return Scaffold(
@@ -172,9 +173,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   selectedIcon: Icon(Icons.auto_stories),
                   label: 'Молитвы'),
               NavigationDestination(
-                  icon: Icon(Icons.favorite_border),
-                  selectedIcon: Icon(Icons.favorite),
-                  label: 'Избранное'),
+                  icon: Icon(Icons.edit_note_outlined),
+                  selectedIcon: Icon(Icons.edit_note),
+                  label: 'Требы'),
               NavigationDestination(
                   icon: Icon(Icons.library_books_outlined),
                   selectedIcon: Icon(Icons.library_books),

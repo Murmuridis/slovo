@@ -7,7 +7,9 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import 'native.dart';
+import 'names.dart';
 import 'prayers_seed.dart';
+import 'temples_seed.dart';
 
 /// Источник высказываний: книга, сайт или своя подборка.
 class Source {
@@ -116,6 +118,86 @@ class Prayer {
   String get shareText => '$title\n\n$text';
 }
 
+/// Монастырь или храм, где можно подать записки.
+class Temple {
+  final int id;
+  final String name, place, url, note;
+  final bool pinned;
+  const Temple({
+    required this.id,
+    required this.name,
+    required this.place,
+    required this.url,
+    required this.note,
+    required this.pinned,
+  });
+
+  factory Temple.fromRow(Map<String, Object?> r) => Temple(
+        id: r['id'] as int,
+        name: (r['name'] as String?) ?? '',
+        place: (r['place'] as String?) ?? '',
+        url: (r['url'] as String?) ?? '',
+        note: (r['note'] as String?) ?? '',
+        pinned: (r['pinned'] as int? ?? 0) == 1,
+      );
+}
+
+/// Записка: список имён о здравии (kind = health) или об упокоении (repose).
+class NameList {
+  final int id;
+  final String kind;
+  final String title;
+  final List<PersonName> names;
+  const NameList(
+      {required this.id,
+      required this.kind,
+      required this.title,
+      this.names = const []});
+
+  bool get repose => kind == 'repose';
+  String get heading => repose ? 'Об упокоении' : 'О здравии';
+
+  /// Имена, как в записке. column — каждое с новой строки, иначе через запятую.
+  String namesText({bool column = true}) =>
+      names.map((n) => n.noteForm).join(column ? '\n' : ', ');
+
+  /// Вся записка с заголовком — для «Поделиться».
+  String noteText() => '$heading\n\n${namesText()}';
+}
+
+class PersonName {
+  final int id;
+  final String name; // как ввели: Михаил
+  final bool female;
+  final String mark; // ключ пометки: sick, infant…
+  final String form; // своё написание для записки; '' — составить само
+
+  const PersonName({
+    this.id = 0,
+    required this.name,
+    required this.female,
+    this.mark = '',
+    this.form = '',
+  });
+
+  factory PersonName.fromRow(Map<String, Object?> r) => PersonName(
+        id: r['id'] as int,
+        name: (r['name'] as String?) ?? '',
+        female: (r['female'] as int? ?? 0) == 1,
+        mark: (r['mark'] as String?) ?? '',
+        form: (r['form'] as String?) ?? '',
+      );
+
+  /// Как писать в записке: «болящей Марии», «младенца Иоанна».
+  String get autoForm {
+    final m = markFor(mark).gen(female);
+    final g = genitive(name, female);
+    return m.isEmpty ? g : '$m $g';
+  }
+
+  String get noteForm => form.trim().isNotEmpty ? form.trim() : autoForm;
+}
+
 /// Всё хранение приложения: SQLite-база с источниками, цитатами и настройками.
 /// Любое изменение оповещает слушателей, чтобы экраны перерисовались.
 class Store extends ChangeNotifier {
@@ -140,12 +222,14 @@ class Store extends ChangeNotifier {
     dbPath = p.join(await getDatabasesPath(), 'slovo.db');
     _db = await openDatabase(
       dbPath,
-      version: 2,
+      version: 3,
       onUpgrade: (db, from, to) async {
         if (from < 2) await _createPrayerTables(db);
+        if (from < 3) await _createTrebyTables(db);
       },
       onCreate: (db, v) async {
         await _createPrayerTables(db);
+        await _createTrebyTables(db);
         await db.execute('''
           CREATE TABLE sources(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -177,6 +261,7 @@ class Store extends ChangeNotifier {
     }
     await _seedIfNeeded();
     await _seedPrayers();
+    await _seedTreby();
     mediaDir = await Native.mediaDir();
     await _cleanMedia();
     notifyListeners();
@@ -207,6 +292,187 @@ class Store extends ChangeNotifier {
       )''');
     await db.execute(
         'CREATE INDEX IF NOT EXISTS a_prayer ON attachments(prayer_id)');
+  }
+
+  static Future<void> _createTrebyTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS temples(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        place TEXT NOT NULL DEFAULT '',
+        url TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        pinned INTEGER NOT NULL DEFAULT 0,
+        builtin INTEGER NOT NULL DEFAULT 0,
+        sort INTEGER NOT NULL DEFAULT 0
+      )''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS name_lists(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        sort INTEGER NOT NULL DEFAULT 0
+      )''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS names(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        list_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        female INTEGER NOT NULL DEFAULT 0,
+        mark TEXT NOT NULL DEFAULT '',
+        form TEXT NOT NULL DEFAULT '',
+        sort INTEGER NOT NULL DEFAULT 0
+      )''');
+    await db.execute('CREATE INDEX IF NOT EXISTS n_list ON names(list_id)');
+  }
+
+  Future<void> _seedTreby() async {
+    if (setting('treby_seed') == '1') return;
+    final batch = _db.batch();
+    var i = 0;
+    for (final (name, place, url, note) in templeSeed) {
+      batch.insert('temples', {
+        'name': name,
+        'place': place,
+        'url': url,
+        'note': note,
+        'builtin': 1,
+        'sort': i++,
+      });
+    }
+    batch.insert('name_lists', {'kind': 'health', 'title': 'О здравии', 'sort': 0});
+    batch.insert(
+        'name_lists', {'kind': 'repose', 'title': 'Об упокоении', 'sort': 1});
+    await batch.commit(noResult: true);
+    await setSetting('treby_seed', '1');
+  }
+
+  // ---------- Требы: монастыри ----------
+
+  Future<List<Temple>> temples() async {
+    final rows =
+        await _db.query('temples', orderBy: 'pinned DESC, sort, id');
+    return rows.map(Temple.fromRow).toList();
+  }
+
+  Future<int> saveTemple(
+      {int? id,
+      required String name,
+      required String place,
+      required String url,
+      required String note}) async {
+    var u = url.trim();
+    if (u.isNotEmpty && !u.contains('://')) u = 'https://$u';
+    final data = {
+      'name': name.trim(),
+      'place': place.trim(),
+      'url': u,
+      'note': note.trim(),
+    };
+    int rid;
+    if (id == null) {
+      final mx = await _db.rawQuery('SELECT MAX(sort) AS m FROM temples');
+      rid = await _db.insert(
+          'temples', {...data, 'sort': ((mx.first['m'] as int?) ?? -1) + 1});
+    } else {
+      rid = id;
+      await _db.update('temples', data, where: 'id = ?', whereArgs: [id]);
+    }
+    notifyListeners();
+    return rid;
+  }
+
+  Future<void> setTemplePinned(int id, bool on) async {
+    await _db.update('temples', {'pinned': on ? 1 : 0},
+        where: 'id = ?', whereArgs: [id]);
+    notifyListeners();
+  }
+
+  Future<void> deleteTemple(int id) async {
+    await _db.delete('temples', where: 'id = ?', whereArgs: [id]);
+    notifyListeners();
+  }
+
+  // ---------- Требы: записки ----------
+
+  Future<List<NameList>> nameLists() async {
+    final lists = await _db.query('name_lists', orderBy: 'sort, id');
+    final names = await _db.query('names', orderBy: 'sort, id');
+    final by = <int, List<PersonName>>{};
+    for (final r in names) {
+      by.putIfAbsent(r['list_id'] as int, () => []).add(PersonName.fromRow(r));
+    }
+    return [
+      for (final l in lists)
+        NameList(
+          id: l['id'] as int,
+          kind: l['kind'] as String,
+          title: l['title'] as String,
+          names: by[l['id'] as int] ?? const [],
+        ),
+    ];
+  }
+
+  Future<NameList?> nameList(int id) async =>
+      (await nameLists()).where((l) => l.id == id).firstOrNull;
+
+  Future<int> saveNameList({int? id, required String kind, required String title}) async {
+    int rid;
+    if (id == null) {
+      final mx = await _db.rawQuery('SELECT MAX(sort) AS m FROM name_lists');
+      rid = await _db.insert('name_lists', {
+        'kind': kind,
+        'title': title.trim(),
+        'sort': ((mx.first['m'] as int?) ?? -1) + 1,
+      });
+    } else {
+      rid = id;
+      await _db.update('name_lists', {'kind': kind, 'title': title.trim()},
+          where: 'id = ?', whereArgs: [id]);
+    }
+    notifyListeners();
+    return rid;
+  }
+
+  Future<void> deleteNameList(int id) async {
+    await _db.transaction((txn) async {
+      await txn.delete('names', where: 'list_id = ?', whereArgs: [id]);
+      await txn.delete('name_lists', where: 'id = ?', whereArgs: [id]);
+    });
+    notifyListeners();
+  }
+
+  Future<void> saveName(int listId, PersonName n) async {
+    final data = {
+      'list_id': listId,
+      'name': capitalize(n.name),
+      'female': n.female ? 1 : 0,
+      'mark': n.mark,
+      'form': n.form.trim(),
+    };
+    if (n.id == 0) {
+      final mx = await _db.rawQuery(
+          'SELECT MAX(sort) AS m FROM names WHERE list_id = ?', [listId]);
+      await _db.insert(
+          'names', {...data, 'sort': ((mx.first['m'] as int?) ?? -1) + 1});
+    } else {
+      await _db.update('names', data, where: 'id = ?', whereArgs: [n.id]);
+    }
+    notifyListeners();
+  }
+
+  Future<void> deleteName(int id) async {
+    await _db.delete('names', where: 'id = ?', whereArgs: [id]);
+    notifyListeners();
+  }
+
+  Future<void> reorderNames(List<int> ids) async {
+    final batch = _db.batch();
+    for (var i = 0; i < ids.length; i++) {
+      batch.update('names', {'sort': i}, where: 'id = ?', whereArgs: [ids[i]]);
+    }
+    await batch.commit(noResult: true);
+    notifyListeners();
   }
 
   Future<void> _seedPrayers() async {
