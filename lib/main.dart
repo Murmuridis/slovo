@@ -146,44 +146,97 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         _ => null,
       },
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Подписи меню не увеличиваем вместе с системным шрифтом,
-          // иначе «Избранное» и «Источники» переносятся по буквам.
-          MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              textScaler: MediaQuery.textScalerOf(context)
-                  .clamp(maxScaleFactor: 1.0),
-            ),
-            child: NavigationBar(
-            selectedIndex: _tab,
-            onDestinationSelected: (i) => setState(() => _tab = i),
-            destinations: const [
-              NavigationDestination(
-                  icon: Icon(Icons.wb_sunny_outlined),
-                  selectedIcon: Icon(Icons.wb_sunny),
-                  label: 'Сегодня'),
-              NavigationDestination(
-                  icon: Icon(Icons.menu_book_outlined),
-                  selectedIcon: Icon(Icons.menu_book),
-                  label: 'Цитаты'),
-              NavigationDestination(
-                  icon: Icon(Icons.auto_stories_outlined),
-                  selectedIcon: Icon(Icons.auto_stories),
-                  label: 'Молитвы'),
-              NavigationDestination(
-                  icon: Icon(Icons.edit_note_outlined),
-                  selectedIcon: Icon(Icons.edit_note),
-                  label: 'Требы'),
-              NavigationDestination(
-                  icon: Icon(Icons.library_books_outlined),
-                  selectedIcon: Icon(Icons.library_books),
-                  label: 'Источники'),
-            ],
+      bottomNavigationBar: _CompactNavBar(
+        index: _tab,
+        onTap: (i) => setState(() => _tab = i),
+      ),
+    );
+  }
+}
+
+
+/// Компактное нижнее меню: значок и подпись, 52 точки в высоту
+/// (стандартное меню Android занимает 80).
+class _CompactNavBar extends StatelessWidget {
+  final int index;
+  final ValueChanged<int> onTap;
+  const _CompactNavBar({required this.index, required this.onTap});
+
+  static const _items = [
+    (Icons.wb_sunny_outlined, Icons.wb_sunny, 'Сегодня'),
+    (Icons.menu_book_outlined, Icons.menu_book, 'Цитаты'),
+    (Icons.auto_stories_outlined, Icons.auto_stories, 'Молитвы'),
+    (Icons.edit_note_outlined, Icons.edit_note, 'Требы'),
+    (Icons.library_books_outlined, Icons.library_books, 'Источники'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final bg = theme.navigationBarTheme.backgroundColor ?? scheme.surface;
+    return Material(
+      color: bg,
+      child: SafeArea(
+        top: false,
+        child: MediaQuery(
+          // Подписи не растут вместе с системным шрифтом — иначе переносятся.
+          data: MediaQuery.of(context).copyWith(
+            textScaler:
+                MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.0),
           ),
+          child: SizedBox(
+            height: 52,
+            child: Row(children: [
+              for (var i = 0; i < _items.length; i++)
+                Expanded(
+                  child: InkWell(
+                    onTap: () => onTap(i),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          width: 48,
+                          height: 26,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(13),
+                            color: i == index
+                                ? scheme.primary.withValues(alpha: 0.16)
+                                : Colors.transparent,
+                          ),
+                          child: Icon(
+                            i == index ? _items[i].$2 : _items[i].$1,
+                            size: 21,
+                            color: i == index
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _items[i].$3,
+                          maxLines: 1,
+                          overflow: TextOverflow.fade,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontFamily: uiFont,
+                            fontSize: 11,
+                            height: 1.1,
+                            fontWeight:
+                                i == index ? FontWeight.w700 : FontWeight.w400,
+                            color: i == index
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ]),
           ),
-        ],
+        ),
       ),
     );
   }
