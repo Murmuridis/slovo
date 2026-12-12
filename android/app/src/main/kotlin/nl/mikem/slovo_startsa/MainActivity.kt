@@ -191,6 +191,11 @@ class MainActivity : FlutterActivity() {
 
                     "audioState" -> result.success(PrayerAudio.info())
 
+                    "updateDir" -> result.success(Updates.dir(this).absolutePath)
+
+                    "installApk" ->
+                        result.success(Updates.install(this, call.arguments as? String ?: ""))
+
                     "keepScreenOn" -> {
                         if (call.arguments == true) {
                             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

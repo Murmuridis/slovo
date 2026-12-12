@@ -43,7 +43,7 @@ jobs:
       - name: Собрать APK
         run: |
           set -o pipefail
-          if ! flutter build apk --release --target-platform android-arm64 2>&1 | tee build.log; then
+          if ! flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }} 2>&1 | tee build.log; then
             msg=$(grep -nE "error:|Error:|What went wrong|^e: |Exception|FAILURE|Could not" build.log | head -50 | tr -d '\r' | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
             echo "::error title=Ошибки сборки::$msg"
             exit 1
@@ -79,5 +79,5 @@ jobs:
           gh release delete latest --yes --cleanup-tag 2>/dev/null || true
           gh release create latest slovo-startsa.apk \
             --title "Мой свет $VER" \
-            --notes "Сборка ${GITHUB_SHA::7}. Скачать: https://github.com/${{ github.repository }}/releases/latest/download/slovo-startsa.apk" \
+            --notes "Сборка ${GITHUB_SHA::7}. build=${{ github.run_number }}. Скачать: https://github.com/${{ github.repository }}/releases/latest/download/slovo-startsa.apk" \
             --latest

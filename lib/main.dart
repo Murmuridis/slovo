@@ -10,6 +10,7 @@ import 'screens/sources.dart';
 import 'screens/treby.dart';
 import 'screens/today.dart';
 import 'store.dart';
+import 'updater.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -76,6 +77,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Раз в сутки тихо проверяем, не вышла ли новая версия.
+    Future.delayed(const Duration(seconds: 4), () {
+      if (mounted) Updater.checkAndPrompt(context, silent: true);
+    });
   }
 
   @override

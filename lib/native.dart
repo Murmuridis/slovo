@@ -84,6 +84,17 @@ class Native {
   static Future<Map<Object?, Object?>?> importMolitvoslov(String uri) =>
       _call<Map<Object?, Object?>>('importMolitvoslov', uri);
 
+  // ---------- Обновление ----------
+
+  /// Папка для скачанного APK.
+  static Future<String> updateDir() async =>
+      (await _call<String>('updateDir')) ?? '';
+
+  /// Открыть установщик: 'ok', 'permission' (нужно разрешить установку)
+  /// или текст ошибки.
+  static Future<String> installApk(String path) async =>
+      (await _call<String>('installApk', path)) ?? 'Установка недоступна';
+
   static Future<void> keepScreenOn(bool on) => _call<void>('keepScreenOn', on);
 
   // ---------- Аудио молитв ----------

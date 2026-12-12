@@ -4,6 +4,7 @@ import '../daily.dart';
 import '../native.dart';
 import '../store.dart';
 import '../theme.dart';
+import '../updater.dart';
 import '../widgets.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -305,6 +306,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               'иконами и аудио добавятся к имеющимся, совпадающие не задвоятся'),
           isThreeLine: true,
           onTap: _importMolitvoslov,
+        ),
+        header('Обновление'),
+        ListTile(
+          leading: const Icon(Icons.system_update_alt),
+          title: const Text('Проверить обновление'),
+          subtitle: Text(kBuild > 0
+              ? 'Сейчас установлена сборка $kBuild. Новая версия скачается '
+                  'и установится поверх, записи сохранятся.'
+              : 'Скачает свежую версию с GitHub и установит поверх, '
+                  'записи сохранятся.'),
+          isThreeLine: true,
+          onTap: () => Updater.checkAndPrompt(context),
         ),
         header('О приложении'),
         ListTile(
