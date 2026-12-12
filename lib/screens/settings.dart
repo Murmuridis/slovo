@@ -85,6 +85,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _toast(err ?? 'Резервная копия сохранена: $name');
   }
 
+  Future<void> _importMolitvoslov() async {
+    final uri = await Native.openDocument();
+    if (uri == null || !mounted) return;
+    final r = await _withProgress('Добавляю молитвы…', () async {
+      final data = await Native.importMolitvoslov(uri);
+      if (data == null) return null;
+      final files = <String, String>{
+        for (final e in ((data['files'] as Map?) ?? const {}).entries)
+          '${e.key}': '${e.value}',
+      };
+      return store.importMolitvoslov('${data['json']}', files);
+    });
+    if (r == null) {
+      _toast('Это не копия «Молитвослова» (нет prayers.json)');
+      return;
+    }
+    _counts();
+    final (added, merged) = r;
+    _toast('Добавлено молитв: $added'
+        '${merged > 0 ? ', дополнено иконами/аудио: $merged' : ''}');
+  }
+
   Future<void> _restore() async {
     final uri = await Native.openDocument();
     if (uri == null || !mounted) return;
@@ -148,7 +170,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final allowed = await Native.requestNotificationPermission();
       if (!allowed && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Разрешите уведомления для «Слова старца» '
+            content: Text('Разрешите уведомления для «Моего света» '
                 'в настройках телефона, иначе напоминание не появится.')));
       }
     }
@@ -276,10 +298,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
           subtitle: const Text('Например, на новом телефоне'),
           onTap: _restore,
         ),
+        ListTile(
+          leading: const Icon(Icons.auto_stories_outlined),
+          title: const Text('Добавить молитвы из «Молитвослова»'),
+          subtitle: const Text('Файл molitvoslov_backup….zip — молитвы с '
+              'иконами и аудио добавятся к имеющимся, совпадающие не задвоятся'),
+          isThreeLine: true,
+          onTap: _importMolitvoslov,
+        ),
         header('О приложении'),
         ListTile(
           leading: const CrossMark(size: 24),
-          title: const Text('Слово старца'),
+          title: const Text('Мой свет'),
           subtitle: Text('В базе ${pluralQuotes(_count)}, молитв: $_prayers. '
               'Источники и ссылки на них — на вкладке «Источники».'),
         ),

@@ -35,7 +35,7 @@ class SlovoApp extends StatelessWidget {
           _ => ThemeMode.system,
         };
         return MaterialApp(
-          title: 'Слово старца',
+          title: 'Мой свет',
           debugShowCheckedModeBanner: false,
           theme: buildTheme(Brightness.light),
           darkTheme: buildTheme(Brightness.dark),
@@ -65,7 +65,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _tab = 0;
 
   static const _titles = [
-    'Слово старца',
+    'Мой свет',
     'Все цитаты',
     'Молитвы',
     'Требы',

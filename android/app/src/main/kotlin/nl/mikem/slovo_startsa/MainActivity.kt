@@ -114,7 +114,7 @@ class MainActivity : FlutterActivity() {
                         val kind = call.arguments as? String ?: "image"
                         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                             addCategory(Intent.CATEGORY_OPENABLE)
-                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, kind != "icon")
                             if (kind == "audio") {
                                 type = "*/*"
                                 putExtra(
@@ -161,6 +161,11 @@ class MainActivity : FlutterActivity() {
                         val db = call.argument<String>("db") ?: ""
                         PrayerAudio.stop()
                         background(result) { Backup.restore(this, uri, db) ?: "" }
+                    }
+
+                    "importMolitvoslov" -> {
+                        val uri = call.arguments as? String ?: ""
+                        background(result) { MolitvoslovImport.read(this, uri) }
                     }
 
                     "audioPlay" -> {

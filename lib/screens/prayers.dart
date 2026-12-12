@@ -21,6 +21,7 @@ class _PrayersScreenState extends State<PrayersScreen> {
   final _search = TextEditingController();
   List<Prayer> _items = [];
   bool _loading = true;
+  bool _fav = false;
 
   @override
   void initState() {
@@ -38,7 +39,8 @@ class _PrayersScreenState extends State<PrayersScreen> {
 
   Future<void> _reload() async {
     try {
-      final items = await Store.instance.prayers(search: _search.text);
+      var items = await Store.instance.prayers(search: _search.text);
+      if (_fav) items = items.where((x) => x.favorite).toList();
       if (mounted) {
         setState(() {
           _items = items;
@@ -60,18 +62,19 @@ class _PrayersScreenState extends State<PrayersScreen> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final searching = _search.text.trim().isNotEmpty;
+    final searching = _search.text.trim().isNotEmpty || _fav;
     return Column(children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: TextField(
+        padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
+        child: Row(children: [
+          Expanded(child: TextField(
           controller: _search,
           onChanged: (_) => _reload(),
           decoration: InputDecoration(
             isDense: true,
             prefixIcon: const Icon(Icons.search),
             hintText: 'Поиск молитвы',
-            suffixIcon: !searching
+            suffixIcon: _search.text.isEmpty
                 ? null
                 : IconButton(
                     icon: const Icon(Icons.close),
@@ -81,7 +84,17 @@ class _PrayersScreenState extends State<PrayersScreen> {
                     },
                   ),
           ),
-        ),
+          )),
+          IconButton(
+            tooltip: _fav ? 'Все молитвы' : 'Только избранные',
+            icon: Icon(_fav ? Icons.favorite : Icons.favorite_border,
+                color: scheme.primary),
+            onPressed: () {
+              setState(() => _fav = !_fav);
+              _reload();
+            },
+          ),
+        ]),
       ),
       if (!_loading && !searching && _items.length > 1)
         Padding(
@@ -96,7 +109,9 @@ class _PrayersScreenState extends State<PrayersScreen> {
             : _items.isEmpty
                 ? EmptyHint(
                     icon: Icons.auto_stories_outlined,
-                    text: searching
+                    text: _fav && _search.text.isEmpty
+                        ? 'Отметьте молитвы сердечком — они появятся здесь.'
+                        : searching
                         ? 'Ничего не найдено.'
                         : 'Добавьте свою молитву кнопкой «+».',
                   )
@@ -151,8 +166,8 @@ class _PrayerTile extends StatelessWidget {
                 child: SizedBox(
                   width: 52,
                   height: 52,
-                  child: x.images.isNotEmpty
-                      ? Image.file(File(x.images.first.path),
+                  child: x.thumb != null
+                      ? Image.file(File(x.thumb!.path),
                           fit: BoxFit.cover,
                           cacheWidth: 160,
                           errorBuilder: (_, __, ___) => _thumbPlaceholder(scheme))
@@ -208,6 +223,7 @@ Widget _thumbPlaceholder(ColorScheme scheme) => Container(
 
 // ---------------- Чтение молитвы ----------------
 
+/// Чтение: молитвы листаются свайпом, «Aa» — размер шрифта и интервал.
 class PrayerScreen extends StatefulWidget {
   final int prayerId;
   const PrayerScreen({super.key, required this.prayerId});
@@ -217,57 +233,89 @@ class PrayerScreen extends StatefulWidget {
 }
 
 class _PrayerScreenState extends State<PrayerScreen> {
-  Prayer? _p;
-  bool _gone = false;
+  final store = Store.instance;
+  List<Prayer> _all = [];
+  int _index = 0;
+  PageController? _pages;
+  bool _loaded = false;
+  bool _fontPanel = false;
+
+  double get _scale =>
+      double.tryParse(store.setting('prayer_scale', '1.0')) ?? 1.0;
+  double get _height =>
+      double.tryParse(store.setting('prayer_height', '1.55')) ?? 1.55;
 
   @override
   void initState() {
     super.initState();
-    Store.instance.addListener(_load);
+    store.addListener(_load);
     Native.keepScreenOn(true);
     _load();
   }
 
   @override
   void dispose() {
-    Store.instance.removeListener(_load);
+    store.removeListener(_load);
     Native.keepScreenOn(false);
     Native.audioStop();
+    _pages?.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
     try {
-      final x = await Store.instance.prayer(widget.prayerId);
+      final all = await store.prayers();
       if (!mounted) return;
+      final currentId = _loaded && _index < _all.length
+          ? _all[_index].id
+          : widget.prayerId;
+      var i = all.indexWhere((x) => x.id == currentId);
+      if (i < 0) i = _index.clamp(0, all.isEmpty ? 0 : all.length - 1);
       setState(() {
-        _p = x;
-        _gone = x == null;
+        _all = all;
+        _index = i;
+        _pages ??= PageController(initialPage: i);
+        _loaded = true;
       });
     } catch (_) {}
   }
 
+  void _go(int i) => _pages?.animateToPage(i,
+      duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
+
   @override
   Widget build(BuildContext context) {
-    final x = _p;
-    if (x == null) {
+    if (!_loaded) {
       return Scaffold(
-        appBar: AppBar(),
-        body: _gone
-            ? const EmptyHint(icon: Icons.delete_outline, text: 'Молитва удалена.')
-            : const Center(child: CircularProgressIndicator()),
-      );
+          appBar: AppBar(),
+          body: const Center(child: CircularProgressIndicator()));
+    }
+    if (_all.isEmpty) {
+      return Scaffold(
+          appBar: AppBar(),
+          body: const EmptyHint(
+              icon: Icons.delete_outline, text: 'Молитва удалена.'));
     }
     final scheme = Theme.of(context).colorScheme;
-    final scale = textScale();
+    final x = _all[_index];
     return Scaffold(
       appBar: AppBar(
         actions: [
           IconButton(
+            tooltip: 'Размер шрифта',
+            onPressed: () => setState(() => _fontPanel = !_fontPanel),
+            icon: Text('Aa',
+                style: TextStyle(
+                    fontFamily: quoteFont,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: _fontPanel ? scheme.primary : scheme.onSurface)),
+          ),
+          IconButton(
             tooltip: x.favorite ? 'Убрать из избранного' : 'В избранное',
             icon: Icon(x.favorite ? Icons.favorite : Icons.favorite_border,
                 color: scheme.primary),
-            onPressed: () => Store.instance.setPrayerFavorite(x.id, !x.favorite),
+            onPressed: () => store.setPrayerFavorite(x.id, !x.favorite),
           ),
           IconButton(
             tooltip: 'Поделиться',
@@ -277,6 +325,8 @@ class _PrayerScreenState extends State<PrayerScreen> {
           PopupMenuButton<String>(
             onSelected: (v) async {
               if (v == 'edit') {
+                await Native.audioStop();
+                if (!context.mounted) return;
                 await Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -285,11 +335,13 @@ class _PrayerScreenState extends State<PrayerScreen> {
                 final ok = await confirm(
                     context,
                     'Удалить молитву?',
-                    'Вместе с ней удалятся прикреплённые картинки и аудио.');
+                    'Вместе с ней удалятся прикреплённые иконы и аудио.');
                 if (ok) {
                   await Native.audioStop();
-                  await Store.instance.deletePrayer(x.id);
-                  if (context.mounted) Navigator.pop(context);
+                  await store.deletePrayer(x.id);
+                  if (context.mounted && _all.length <= 1) {
+                    Navigator.pop(context);
+                  }
                 }
               }
             },
@@ -300,59 +352,192 @@ class _PrayerScreenState extends State<PrayerScreen> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 40),
-        children: [
-          Text(x.title,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontFamily: quoteFont,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 25 * scale,
-                  height: 1.25,
-                  color: scheme.primary)),
-          const SizedBox(height: 12),
-          const Ornament(),
-          const SizedBox(height: 16),
-          for (final img in x.images) ...[
-            GestureDetector(
-              onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => ImageViewer(images: x.images, start: img))),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 420),
-                  child: Image.file(File(img.path),
-                      fit: BoxFit.contain,
-                      cacheWidth: 1200,
-                      errorBuilder: (_, __, ___) =>
-                          const Icon(Icons.broken_image_outlined, size: 48)),
-                ),
+      body: Column(children: [
+        if (_fontPanel)
+          Material(
+            color: scheme.surfaceContainerHighest,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+              child: Column(children: [
+                Row(children: [
+                  const SizedBox(
+                      width: 34,
+                      child: Text('Aa', style: TextStyle(fontSize: 13))),
+                  Expanded(
+                    child: Slider(
+                      value: _scale.clamp(0.8, 1.8).toDouble(),
+                      min: 0.8,
+                      max: 1.8,
+                      divisions: 10,
+                      label: '${(_scale * 100).round()}%',
+                      onChanged: (v) =>
+                          store.setSetting('prayer_scale', v.toStringAsFixed(2)),
+                    ),
+                  ),
+                  const SizedBox(
+                      width: 34,
+                      child: Text('Aa', style: TextStyle(fontSize: 22))),
+                ]),
+                Row(children: [
+                  const SizedBox(
+                      width: 34,
+                      child: Icon(Icons.format_line_spacing, size: 18)),
+                  Expanded(
+                    child: Slider(
+                      value: _height.clamp(1.2, 2.2).toDouble(),
+                      min: 1.2,
+                      max: 2.2,
+                      divisions: 10,
+                      label: 'Интервал ${_height.toStringAsFixed(1)}',
+                      onChanged: (v) => store.setSetting(
+                          'prayer_height', v.toStringAsFixed(2)),
+                    ),
+                  ),
+                  const SizedBox(
+                      width: 34,
+                      child: Icon(Icons.format_line_spacing, size: 26)),
+                ]),
+              ]),
+            ),
+          ),
+        Expanded(
+          child: PageView.builder(
+            controller: _pages,
+            itemCount: _all.length,
+            onPageChanged: (i) {
+              Native.audioStop();
+              setState(() => _index = i);
+            },
+            itemBuilder: (_, i) => _PrayerPage(
+              key: ValueKey(_all[i].id),
+              prayer: _all[i],
+              scale: _scale,
+              lineHeight: _height,
+            ),
+          ),
+        ),
+        if (_all.length > 1)
+          Material(
+            color: scheme.surfaceContainerHighest,
+            child: SafeArea(
+              top: false,
+              child: SizedBox(
+                height: 44,
+                child: Row(children: [
+                  IconButton(
+                    tooltip: 'Предыдущая',
+                    onPressed: _index > 0 ? () => _go(_index - 1) : null,
+                    icon: const Icon(Icons.chevron_left),
+                  ),
+                  Expanded(
+                    child: Text('${_index + 1} / ${_all.length}',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: scheme.onSurfaceVariant)),
+                  ),
+                  IconButton(
+                    tooltip: 'Следующая',
+                    onPressed:
+                        _index < _all.length - 1 ? () => _go(_index + 1) : null,
+                    icon: const Icon(Icons.chevron_right),
+                  ),
+                ]),
               ),
             ),
-            const SizedBox(height: 12),
-          ],
-          for (final a in x.audios) ...[
-            AudioTile(audio: a),
-            const SizedBox(height: 8),
-          ],
-          if (x.images.isNotEmpty || x.audios.isNotEmpty)
-            const SizedBox(height: 8),
+          ),
+      ]),
+    );
+  }
+}
+
+class _PrayerPage extends StatelessWidget {
+  final Prayer prayer;
+  final double scale;
+  final double lineHeight;
+  const _PrayerPage(
+      {super.key,
+      required this.prayer,
+      required this.scale,
+      required this.lineHeight});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final x = prayer;
+    final allImages = [if (x.icon != null) x.icon!, ...x.images];
+    void open(Attachment a) => Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => ImageViewer(images: allImages, start: a)));
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 40),
+      children: [
+        if (x.icon != null) ...[
+          Center(
+            child: GestureDetector(
+              onTap: () => open(x.icon!),
+              child: Container(
+                constraints: const BoxConstraints(maxHeight: 300),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: scheme.secondary, width: 2.5),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Image.file(File(x.icon!.path),
+                    fit: BoxFit.contain,
+                    cacheWidth: 900,
+                    errorBuilder: (_, __, ___) =>
+                        const Icon(Icons.broken_image_outlined, size: 48)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        Text(x.title,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                fontFamily: quoteFont,
+                fontWeight: FontWeight.w700,
+                fontSize: 25 * scale,
+                height: 1.25,
+                color: scheme.primary)),
+        const SizedBox(height: 12),
+        const Ornament(),
+        const SizedBox(height: 16),
+        for (final a in x.audios) ...[
+          AudioTile(audio: a),
+          const SizedBox(height: 8),
+        ],
+        if (x.audios.isNotEmpty) const SizedBox(height: 8),
+        if (x.text.trim().isNotEmpty)
           SelectableText(
             x.text,
             style: TextStyle(
               fontFamily: quoteFont,
               fontSize: 21 * scale,
-              height: 1.55,
+              height: lineHeight,
               color: scheme.onSurface,
             ),
           ),
-          const SizedBox(height: 24),
-          const Ornament(width: 120),
+        for (final img in x.images) ...[
+          const SizedBox(height: 16),
+          GestureDetector(
+            onTap: () => open(img),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 420),
+                child: Image.file(File(img.path),
+                    fit: BoxFit.contain,
+                    cacheWidth: 1200,
+                    errorBuilder: (_, __, ___) =>
+                        const Icon(Icons.broken_image_outlined, size: 48)),
+              ),
+            ),
+          ),
         ],
-      ),
+        const SizedBox(height: 24),
+        const Ornament(width: 120),
+      ],
     );
   }
 }
@@ -533,6 +718,7 @@ class PrayerEditScreen extends StatefulWidget {
 class _PrayerEditScreenState extends State<PrayerEditScreen> {
   late final _title = TextEditingController(text: widget.prayer?.title ?? '');
   late final _text = TextEditingController(text: widget.prayer?.text ?? '');
+  Attachment? _icon;
   List<Attachment> _images = [];
   List<Attachment> _audios = [];
 
@@ -547,7 +733,9 @@ class _PrayerEditScreenState extends State<PrayerEditScreen> {
     super.initState();
     _images = List.of(widget.prayer?.images ?? const <Attachment>[]);
     _audios = List.of(widget.prayer?.audios ?? const <Attachment>[]);
-    _original.addAll([..._images, ..._audios].map((a) => a.file));
+    _icon = widget.prayer?.icon;
+    _original.addAll(
+        [if (_icon != null) _icon!, ..._images, ..._audios].map((a) => a.file));
   }
 
   @override
@@ -564,6 +752,7 @@ class _PrayerEditScreenState extends State<PrayerEditScreen> {
   /// Файлы, добавленные в этой правке и не сохранённые, — удалить.
   void _discardNew() {
     Store.instance.deleteMediaFiles([
+      if (_icon != null) _icon!.file,
       ..._images.map((a) => a.file),
       ..._audios.map((a) => a.file),
     ].where((f) => !_original.contains(f)));
@@ -571,6 +760,7 @@ class _PrayerEditScreenState extends State<PrayerEditScreen> {
 
   void _remove(Attachment a) {
     setState(() {
+      if (_icon?.file == a.file) _icon = null;
       _images.removeWhere((x) => x.file == a.file);
       _audios.removeWhere((x) => x.file == a.file);
       _dirty = true;
@@ -590,7 +780,17 @@ class _PrayerEditScreenState extends State<PrayerEditScreen> {
       final list = [
         for (final f in files) Attachment(kind: kind, file: f.file, name: f.name),
       ];
-      if (kind == 'image') {
+      if (kind == 'icon') {
+        if (list.isNotEmpty) {
+          final old = _icon;
+          if (old != null && !_original.contains(old.file)) {
+            Store.instance.deleteMediaFiles([old.file]);
+          }
+          _icon = list.first;
+          Store.instance
+              .deleteMediaFiles(list.skip(1).map((a) => a.file));
+        }
+      } else if (kind == 'image') {
         _images = [..._images, ...list];
       } else {
         _audios = [..._audios, ...list];
@@ -634,7 +834,7 @@ class _PrayerEditScreenState extends State<PrayerEditScreen> {
       id: widget.prayer?.id,
       title: title,
       text: _text.text,
-      attachments: [..._images, ..._audios],
+      attachments: [if (_icon != null) _icon!, ..._images, ..._audios],
     );
     _saved = true;
     if (!mounted) return;
@@ -701,7 +901,56 @@ class _PrayerEditScreenState extends State<PrayerEditScreen> {
               decoration: const InputDecoration(
                   labelText: 'Текст молитвы', alignLabelWithHint: true),
             ),
-            header('Изображения'),
+            header('Главная икона'),
+            Row(children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: _busy ? null : () => _pick('icon'),
+                child: Container(
+                  width: 110,
+                  height: 130,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                        color: _icon == null ? scheme.outline : scheme.secondary,
+                        width: _icon == null ? 1 : 2),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: _icon != null
+                      ? Image.file(File(_icon!.path),
+                          fit: BoxFit.cover,
+                          cacheWidth: 300,
+                          errorBuilder: (_, __, ___) =>
+                              const Icon(Icons.broken_image_outlined))
+                      : Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                              Icon(Icons.add_photo_alternate_outlined,
+                                  color: scheme.primary, size: 32),
+                              const SizedBox(height: 4),
+                              const Text('Выбрать',
+                                  style: TextStyle(fontSize: 12.5)),
+                            ]),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Показывается над молитвой и в списке.',
+                          style: TextStyle(
+                              fontSize: 13, color: scheme.onSurfaceVariant)),
+                      if (_icon != null)
+                        TextButton.icon(
+                          onPressed: () => _remove(_icon!),
+                          icon: const Icon(Icons.delete_outline),
+                          label: const Text('Убрать'),
+                        ),
+                    ]),
+              ),
+            ]),
+            header('Иконы и картинки под текстом'),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final a in _images)
                 Stack(children: [

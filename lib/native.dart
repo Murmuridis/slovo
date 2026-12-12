@@ -80,6 +80,10 @@ class Native {
     return r.isEmpty ? null : r;
   }
 
+  /// Прочитать копию «Молитвослова»: {json, files: {старое имя: новое}}.
+  static Future<Map<Object?, Object?>?> importMolitvoslov(String uri) =>
+      _call<Map<Object?, Object?>>('importMolitvoslov', uri);
+
   static Future<void> keepScreenOn(bool on) => _call<void>('keepScreenOn', on);
 
   // ---------- Аудио молитв ----------

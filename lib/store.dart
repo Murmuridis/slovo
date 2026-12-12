@@ -103,7 +103,8 @@ class Prayer {
   final String title;
   final String text;
   final bool favorite;
-  final List<Attachment> images;
+  final Attachment? icon; // главная икона — сверху и в списке
+  final List<Attachment> images; // иконы и картинки под текстом
   final List<Attachment> audios;
 
   const Prayer({
@@ -111,9 +112,13 @@ class Prayer {
     required this.title,
     required this.text,
     required this.favorite,
+    this.icon,
     this.images = const [],
     this.audios = const [],
   });
+
+  /// Картинка для списка: главная икона, иначе первая картинка.
+  Attachment? get thumb => icon ?? (images.isEmpty ? null : images.first);
 
   String get shareText => '$title\n\n$text';
 }
@@ -609,6 +614,7 @@ class Store extends ChangeNotifier {
         title: (r['title'] as String?) ?? '',
         text: (r['text'] as String?) ?? '',
         favorite: (r['favorite'] as int? ?? 0) == 1,
+        icon: att.where((a) => a.kind == 'icon').firstOrNull,
         images: att.where((a) => a.kind == 'image').toList(),
         audios: att.where((a) => a.kind == 'audio').toList(),
       );
@@ -676,6 +682,87 @@ class Store extends ChangeNotifier {
     deleteMediaFiles(oldFiles);
     notifyListeners();
     return pid;
+  }
+
+  /// Добавить молитвы из копии старого «Молитвослова».
+  /// Совпадающие (по названию или началу текста) не дублируются:
+  /// к ним только добавляются иконы и аудио, которых не было.
+  /// Возвращает (добавлено, дополнено).
+  Future<(int, int)> importMolitvoslov(
+      String json, Map<String, String> files) async {
+    final data = jsonDecode(json) as Map<String, dynamic>;
+    final list = (data['prayers'] as List? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .toList()
+      ..sort((a, b) =>
+          ((a['position'] as num?) ?? 0).compareTo((b['position'] as num?) ?? 0));
+    String key(String s) => s
+        .replaceAll('\u0301', '')
+        .toLowerCase()
+        .replaceAll('ё', 'е')
+        .replaceAll(RegExp(r'[^а-яa-z]'), '');
+    final existing = await prayers();
+    var added = 0, merged = 0;
+    final used = <String>{};
+    for (final m in list) {
+      final title = '${m['title'] ?? ''}'.trim();
+      final text = '${m['text'] ?? ''}'.trim();
+      if (title.isEmpty && text.isEmpty) continue;
+      List<Attachment> att(String field, String kind) => [
+            for (final n in (m[field] as List? ?? const []))
+              if (files['$n'] != null)
+                Attachment(kind: kind, file: files['$n']!, name: _audioName(title, '$n')),
+          ];
+      final icon = m['iconName'] != null && files['${m['iconName']}'] != null
+          ? [Attachment(kind: 'icon', file: files['${m['iconName']}']!, name: '')]
+          : <Attachment>[];
+      final images = att('imageNames', 'image');
+      final audios = att('audioNames', 'audio');
+      used.addAll([...icon, ...images, ...audios].map((a) => a.file));
+
+      final tk = key(title), xk = key(text);
+      final same = existing.where((p) =>
+          (tk.isNotEmpty && key(p.title) == tk) ||
+          (xk.length >= 40 &&
+              key(p.text).length >= 40 &&
+              key(p.text).substring(0, 40) == xk.substring(0, 40)));
+      if (same.isNotEmpty) {
+        final p = same.first;
+        final newAtt = [
+          if (p.icon != null) p.icon! else ...icon,
+          ...p.images,
+          ...images,
+          ...p.audios,
+          ...audios,
+        ];
+        // Иконы прежней молитвы, если у неё уже была своя, не нужны.
+        if (p.icon != null) deleteMediaFiles(icon.map((a) => a.file));
+        await savePrayer(
+            id: p.id,
+            title: p.title,
+            text: p.text.trim().isEmpty ? text : p.text,
+            attachments: newAtt);
+        if (m['favorite'] == true && !p.favorite) {
+          await setPrayerFavorite(p.id, true);
+        }
+        merged++;
+      } else {
+        final id = await savePrayer(
+            title: title.isEmpty ? 'Молитва' : title,
+            text: text,
+            attachments: [...icon, ...images, ...audios]);
+        if (m['favorite'] == true) await setPrayerFavorite(id, true);
+        added++;
+      }
+    }
+    // Файлы из копии, которые ни к чему не прикрепились, — удалить.
+    deleteMediaFiles(files.values.where((f) => !used.contains(f)));
+    return (added, merged);
+  }
+
+  static String _audioName(String title, String file) {
+    final t = title.trim();
+    return t.isEmpty ? 'Аудио' : t;
   }
 
   Future<void> deletePrayer(int id) async {

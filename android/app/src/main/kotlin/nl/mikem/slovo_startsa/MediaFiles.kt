@@ -48,6 +48,56 @@ object MediaFiles {
     }
 }
 
+/**
+ * Копия из старого приложения «Молитвослов»: prayers.json и папка files/.
+ * Файлы копируются в media под новыми именами; возвращается JSON и
+ * соответствие «старое имя → новое».
+ */
+object MolitvoslovImport {
+    fun read(ctx: Context, uriStr: String): Map<String, Any>? {
+        val dir = MediaFiles.dir(ctx)
+        val map = mutableMapOf<String, String>()
+        var json: String? = null
+        try {
+            val input = ctx.contentResolver.openInputStream(Uri.parse(uriStr)) ?: return null
+            ZipInputStream(BufferedInputStream(input)).use { zis ->
+                while (true) {
+                    val e = zis.nextEntry ?: break
+                    if (e.isDirectory) continue
+                    val name = e.name.substringAfterLast('/')
+                    if (e.name == "prayers.json" || e.name.endsWith("/prayers.json")) {
+                        json = zis.readBytes().toString(Charsets.UTF_8)
+                    } else if (name.isNotEmpty() && !name.startsWith(".") &&
+                        (e.name.startsWith("files/") || !e.name.contains('/'))
+                    ) {
+                        val ext = name.substringAfterLast('.', "").lowercase()
+                            .filter { it.isLetterOrDigit() }
+                        val kind = when {
+                            name.startsWith("audio") -> "audio"
+                            name.startsWith("icon") -> "icon"
+                            else -> "image"
+                        }
+                        val newName = kind + "_" +
+                            UUID.randomUUID().toString().replace("-", "") +
+                            (if (ext.isEmpty()) "" else ".$ext")
+                        File(dir, newName).outputStream().use { zis.copyTo(it) }
+                        map[name] = newName
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            map.values.forEach { File(dir, it).delete() }
+            return null
+        }
+        val j = json
+        if (j == null) {
+            map.values.forEach { File(dir, it).delete() }
+            return null
+        }
+        return mapOf("json" to j, "files" to map)
+    }
+}
+
 /** Проигрыватель аудио, прикреплённого к молитве. */
 object PrayerAudio {
     private var mp: MediaPlayer? = null
@@ -231,9 +281,9 @@ object Backup {
                 }
             }
         } catch (_: Exception) {
-            return mapOf("ok" to false, "error" to "Это не резервная копия «Слова старца»")
+            return mapOf("ok" to false, "error" to "Это не резервная копия «Моего света»")
         }
-        if (!hasDb) return mapOf("ok" to false, "error" to "Это не резервная копия «Слова старца»")
+        if (!hasDb) return mapOf("ok" to false, "error" to "Это не резервная копия «Моего света»")
         return mapOf("ok" to true, "media" to media, "created" to created)
     }
 
